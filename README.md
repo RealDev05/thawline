@@ -4,7 +4,7 @@
 > Steep valley walls keep key hairpins in deep ridge shadow for 2–4 hours after astronomical sunrise — locking overnight frost and meltwater across asphalt long after the peaks glow gold.
 
 **Live App:** [https://thawline.amplify.app/](https://thawline.amplify.app/)  
-**Demo Video:** _Add final recorded YouTube/Loom walkthrough URL prior to final submission._  
+**Demo Video:** [Watch 2-min Demo on YouTube](https://www.youtube.com/watch?v=04sW3yLiR_c)  
 **Hackathon:** WeMakeDevs × AWS Builder Center — Winter Hacks
 
 **ThawLine** is a deterministic, zero-ML topographic solar-shadow engine and 3D terrain explorer. It ingests **AWS Open Data Terrarium DEM tiles** inside `us-east-1`, precomputes 72-bearing horizon profiles (8.0 km reach) along **real OpenStreetMap/OSRM highway geometries** via **AWS Step Functions**, bakes compact daily safety JSONs at **04:00 AM IST**, and serves them globally from **Amazon CloudFront** — letting drivers inspect exact sunlit clearing windows and simulate departures bend-by-bend before turning the key.
