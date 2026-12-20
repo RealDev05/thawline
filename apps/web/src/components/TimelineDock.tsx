@@ -113,9 +113,9 @@ export function TimelineDock({
   return (
     <footer
       aria-label="Sunrise playback and test drive controls"
-      className="pointer-events-none fixed bottom-4 left-0 right-0 z-30 flex justify-center px-4 sm:bottom-5"
+      className="pointer-events-none fixed bottom-3 left-0 right-0 z-30 flex justify-center overflow-hidden px-3 sm:bottom-5 sm:px-4"
     >
-      <div className="alpine-glass pointer-events-auto flex w-full max-w-[850px] flex-col gap-2 rounded-2xl px-4 py-3 sm:px-5 sm:py-3">
+      <div className="alpine-glass pointer-events-auto flex w-full max-w-[780px] flex-col gap-2 rounded-2xl px-4 py-3 sm:px-5 sm:py-3">
         {/* Top bar: compact color-blind legend + key horizon ticks */}
         <div className="hidden items-center justify-between text-[12px] text-slate-200 sm:flex">
           <div className="flex items-center gap-3.5">

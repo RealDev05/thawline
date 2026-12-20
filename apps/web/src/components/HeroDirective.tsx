@@ -39,10 +39,11 @@ interface HeroDirectiveProps {
   onOpenPhoneCard: () => void;
   onOpenProof: () => void;
   onInspectBottleneck: () => void;
+  onInspectPermanent?: () => void;
   onReplayIntro: () => void;
 }
 
-const SPEED_OPTIONS = [20, 25, 35, 45];
+const SPEED_OPTIONS = [20, 25, 30, 35, 45];
 const EARLY_DEPART_MIN = 6 * 60 + 40; // 06:40 AM comparison baseline
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -64,9 +65,11 @@ export function HeroDirective({
   onOpenPhoneCard,
   onOpenProof,
   onInspectBottleneck,
+  onInspectPermanent,
   onReplayIntro,
 }: HeroDirectiveProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -100,9 +103,12 @@ export function HeroDirective({
   const leave12 = optimization?.recommendedDeparture12 ?? null;
   const clears12 = optimization?.lastBendClears12 ?? null;
 
-  // Strict contradiction-free status pill logic
-  const isIceRiskNow =
-    Boolean(isFreezeDay && leaveMin !== null && (currentMinutes < leaveMin || currentClearableShadedCount > 0));
+  // Strict contradiction-free status pill reflecting the exact displayed timestamp
+  const isBeforeLeave = Boolean(isFreezeDay && leaveMin !== null && currentMinutes < leaveMin);
+  const isAfterLeaveWithDip = Boolean(
+    isFreezeDay && leaveMin !== null && currentMinutes >= leaveMin && currentClearableShadedCount > 0,
+  );
+  const isIceRiskNow = isBeforeLeave;
 
   // Single source-of-truth Before / After comparison
   const earlySim = payload
@@ -137,18 +143,18 @@ export function HeroDirective({
               ThawLine
             </span>
           </div>
-          <p className="mt-1.5 text-[12.5px] leading-tight text-slate-300">
+          <p className="mt-1 hidden text-[12.5px] leading-tight text-slate-300 sm:block">
             Himalayan winter road shade &amp; freeze map
           </p>
         </div>
 
-        {/* Unified sleek segmented utility pill */}
+        {/* Unified sleek segmented utility pill (>=36–40px tap targets on mobile) */}
         <div className="inline-flex shrink-0 items-center overflow-hidden rounded-lg border border-white/15 bg-white/[0.06]">
           <button
             type="button"
             onClick={onOpenPhoneCard}
             aria-label="Open driver phone card"
-            className="inline-flex items-center gap-1 border-r border-white/12 px-2 py-1.5 text-[12px] font-medium text-slate-100 transition hover:bg-white/[0.12]"
+            className="inline-flex min-h-[36px] min-w-[40px] items-center justify-center gap-1 border-r border-white/12 px-2.5 py-1.5 text-[12px] font-medium text-slate-100 transition hover:bg-white/[0.12] sm:min-h-0 sm:min-w-0 sm:px-2"
           >
             <Smartphone className="h-3.5 w-3.5 text-ice" />
             <span className="hidden sm:inline">Phone</span>
@@ -157,7 +163,7 @@ export function HeroDirective({
             type="button"
             onClick={onOpenProof}
             aria-label="Open proof and AWS architecture"
-            className="inline-flex items-center gap-1 px-2 py-1.5 text-[12px] font-medium text-slate-100 transition hover:bg-white/[0.12]"
+            className="inline-flex min-h-[36px] min-w-[40px] items-center justify-center gap-1 px-2.5 py-1.5 text-[12px] font-medium text-slate-100 transition hover:bg-white/[0.12] sm:min-h-0 sm:min-w-0 sm:px-2"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-sun" />
             <span className="hidden sm:inline">Proof</span>
@@ -231,7 +237,9 @@ export function HeroDirective({
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-medium ${
                 isIceRiskNow
                   ? 'border-ice/45 bg-ice/15 text-[#E0F7FF]'
-                  : 'border-sun/45 bg-sun/15 text-amber-100'
+                  : isAfterLeaveWithDip
+                    ? 'border-sun/40 bg-sun/15 text-amber-100'
+                    : 'border-sun/45 bg-sun/15 text-amber-100'
               }`}
             >
               {isIceRiskNow ? (
@@ -243,7 +251,9 @@ export function HeroDirective({
                 ? isSevereFreeze
                   ? 'Severe freeze · Ice risk now'
                   : 'Ice risk right now'
-                : 'Sunlit window open'}
+                : isAfterLeaveWithDip
+                  ? `${plural(currentClearableShadedCount, 'bend')} in brief ridge shade`
+                  : 'Sunlit window open'}
             </span>
           )}
           {fetchingDate && (
@@ -254,18 +264,31 @@ export function HeroDirective({
           )}
         </div>
 
-        <h1 className="tabular font-display text-[38px] font-semibold leading-[1.04] tracking-tight text-white sm:text-[42px]">
-          {!payload
-            ? 'Loading…'
-            : isFreezeDay && leave12
-              ? `Leave ${leave12}`
-              : isFreezeDay
-                ? 'Stay cautious'
-                : 'Clear all day'}
-        </h1>
+        <div className="flex items-baseline justify-between gap-2">
+          <h1 className="tabular font-display text-[32px] font-semibold leading-[1.04] tracking-tight text-white sm:text-[42px]">
+            {!payload
+              ? 'Loading…'
+              : isFreezeDay && leave12
+                ? `Leave ${leave12}`
+                : isFreezeDay
+                  ? 'Stay cautious'
+                  : 'Clear all day'}
+          </h1>
+          <button
+            type="button"
+            onClick={() => setMobileExpanded((v) => !v)}
+            aria-expanded={mobileExpanded}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-[12px] font-medium text-slate-100 sm:hidden"
+          >
+            {mobileExpanded ? 'Less' : 'Details'}
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${mobileExpanded ? 'rotate-180' : ''}`}
+            />
+          </button>
+        </div>
 
         {payload && (
-          <p className="text-[13.5px] leading-snug text-slate-200">
+          <p className={`${mobileExpanded ? 'block' : 'hidden'} text-[13.5px] leading-snug text-slate-200 sm:block`}>
             {isFreezeDay && leave12 && bottleneckPoint ? (
               <>
                 Last icy bend (
@@ -277,16 +300,16 @@ export function HeroDirective({
                   KM {bottleneckPoint.km.toFixed(1)}
                 </button>
                 ) clears{' '}
-                <span className="tabular font-mono text-[13px] font-medium text-white">
-                  {clears12} ± 8 min
+                <span className="tabular whitespace-nowrap font-mono text-[13px] font-medium text-white">
+                  {clears12}&nbsp;±&nbsp;8&nbsp;min
                 </span>{' '}
                 — you arrive at{' '}
-                <span className="tabular font-mono text-[13px] font-medium text-white">
+                <span className="tabular whitespace-nowrap font-mono text-[13px] font-medium text-white">
                   {arrivalAtBottleneck}
                 </span>{' '}
                 at{' '}
-                <span className="tabular font-mono text-[13px] font-medium text-white">
-                  {speedKmh} km/h
+                <span className="tabular whitespace-nowrap font-mono text-[13px] font-medium text-white">
+                  {speedKmh}&nbsp;km/h
                 </span>
                 .
               </>
@@ -307,11 +330,11 @@ export function HeroDirective({
 
       {/* Dynamic Before / After Strip (Single Source-of-Truth Guarantee) */}
       {payload && earlySim && lateSim && (
-        <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-white/[0.06] p-3">
+        <div className={`${mobileExpanded ? 'grid' : 'hidden'} grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-white/[0.06] p-3 sm:grid`}>
           <div className="flex flex-col gap-0.5 border-r border-white/10 pr-2">
             <span className="text-[12px] font-medium text-slate-300">Leave 06:40 AM</span>
             <span
-              className={`tabular font-mono text-[15px] font-semibold ${
+              className={`tabular whitespace-nowrap font-mono text-[14px] font-semibold ${
                 isFreezeDay ? 'text-ice' : 'text-slate-100'
               }`}
             >
@@ -324,13 +347,23 @@ export function HeroDirective({
             <span className="text-[12px] font-medium text-slate-300">
               {isFreezeDay && leave12 ? `Leave ${leave12}` : 'Leave 10:00 AM'}
             </span>
-            <span className="tabular font-mono text-[15px] font-semibold text-sun">
-              {isFreezeDay
-                ? lateSim.clearableIcyCount === 0 && lateSim.permanentShadeIcyCount > 0
-                  ? `${lateSim.permanentShadeIcyCount} stays shaded`
-                  : plural(lateSim.icyCount, 'icy bend')
-                : plural(lateSim.shadedCount, 'shaded bend')}
-            </span>
+            {isFreezeDay && lateSim.clearableIcyCount === 0 && lateSim.permanentShadeIcyCount > 0 && onInspectPermanent ? (
+              <button
+                type="button"
+                onClick={onInspectPermanent}
+                className="tabular whitespace-nowrap text-left font-mono text-[14px] font-semibold text-sun underline decoration-sun/45 underline-offset-2 transition hover:text-amber-100"
+              >
+                {lateSim.permanentShadeIcyCount} stays shaded
+              </button>
+            ) : (
+              <span className="tabular whitespace-nowrap font-mono text-[14px] font-semibold text-sun">
+                {isFreezeDay
+                  ? lateSim.clearableIcyCount === 0 && lateSim.permanentShadeIcyCount > 0
+                    ? `${lateSim.permanentShadeIcyCount} stays shaded`
+                    : plural(lateSim.icyCount, 'icy bend')
+                  : plural(lateSim.shadedCount, 'shaded bend')}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -345,7 +378,7 @@ export function HeroDirective({
           type="button"
           onClick={() => setSettingsOpen((o) => !o)}
           aria-expanded={settingsOpen}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[12px] font-medium text-slate-100 transition hover:bg-white/[0.12]"
+          className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-slate-100 transition hover:bg-white/[0.12] sm:min-h-0 sm:px-2.5 sm:py-1"
         >
           Settings
           <ChevronDown
@@ -354,10 +387,19 @@ export function HeroDirective({
         </button>
 
         {settingsOpen && (
-          <div className="alpine-glass absolute bottom-full right-0 z-40 mb-2 w-[276px] rounded-xl p-3.5 lg:bottom-0 lg:left-full lg:right-auto lg:mb-0 lg:ml-3">
+          <div className="fixed inset-x-4 top-20 z-50 rounded-2xl border border-white/20 bg-[#0B121E] p-4 shadow-[0_24px_64px_rgba(0,0,0,0.85)] lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-full lg:right-auto lg:top-auto lg:ml-3 lg:w-[292px] lg:rounded-xl lg:bg-[#0B121E]/95 lg:p-3.5 lg:backdrop-blur-xl">
             <div className="flex flex-col gap-3">
               <div>
-                <div className="mb-1.5 text-[12px] font-semibold text-white">Date</div>
+                <div className="mb-1.5 flex items-center justify-between text-[12px] font-semibold text-white">
+                  <span>Date</span>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(false)}
+                    className="rounded-md px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:bg-white/10 lg:hidden"
+                  >
+                    Done
+                  </button>
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -389,7 +431,7 @@ export function HeroDirective({
                   onChange={(e) => {
                     if (e.target.value) onSelectDate(e.target.value);
                   }}
-                  className="mt-2 w-full rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 font-mono text-[12px] text-white focus:border-ice focus:outline-none"
+                  className="mt-2 w-full rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 font-mono text-[12px] text-white focus:border-ice focus:outline-none"
                 />
               </div>
 
@@ -397,7 +439,7 @@ export function HeroDirective({
                 <div className="mb-1.5 text-[12px] font-semibold text-white">
                   Driving speed (km/h)
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-5 gap-1.5">
                   {SPEED_OPTIONS.map((sp) => {
                     const active = sp === speedKmh;
                     return (

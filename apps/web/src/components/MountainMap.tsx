@@ -30,6 +30,7 @@ interface MountainMapProps {
   currentMinutes: number;
   dateIso: string;
   bottleneckPoint: CorridorPoint | null;
+  permanentShadePoint: CorridorPoint | null;
   selectedPointIndex: number | null;
   onSelectPoint: (index: number) => void;
   cameraPreset: { preset: CameraPreset; seq: number };
@@ -48,12 +49,30 @@ const TERRARIUM_DEM_TILES =
 
 function responsivePadding(is2d = false) {
   if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-    return { top: 240, right: 36, bottom: 168, left: 36 };
+    return { top: 265, right: 38, bottom: 205, left: 38 };
   }
+  const shortViewport = typeof window !== 'undefined' && window.innerHeight <= 800;
   if (is2d) {
-    return { top: 125, right: 330, bottom: 175, left: 390 };
+    return {
+      top: shortViewport ? 120 : 128,
+      right: 330,
+      bottom: shortViewport ? 205 : 185,
+      left: 398,
+    };
   }
-  return { top: 96, right: 320, bottom: 162, left: 380 };
+  return {
+    top: shortViewport ? 128 : 108,
+    right: 325,
+    bottom: shortViewport ? 185 : 170,
+    left: 392,
+  };
+}
+
+function sqDistLatLon(aLat: number, aLon: number, bLat: number, bLon: number): number {
+  const cosLat = Math.cos(((aLat + bLat) / 2) * (Math.PI / 180));
+  const dx = (aLon - bLon) * cosLat;
+  const dy = aLat - bLat;
+  return dx * dx + dy * dy;
 }
 
 function mixHex(a: [number, number, number], b: [number, number, number], t: number): string {
@@ -71,6 +90,7 @@ export function MountainMap({
   currentMinutes,
   dateIso,
   bottleneckPoint,
+  permanentShadePoint,
   selectedPointIndex,
   onSelectPoint,
   cameraPreset,
@@ -93,6 +113,7 @@ export function MountainMap({
 
   const bottleneckMarkerRef = useRef<Marker | null>(null);
   const bottleneckLabelMarkerRef = useRef<Marker | null>(null);
+  const permanentMarkerRef = useRef<Marker | null>(null);
   const selectedMarkerRef = useRef<Marker | null>(null);
   const vehicleMarkerRef = useRef<Marker | null>(null);
   const landmarkMarkersRef = useRef<Marker[]>([]);
@@ -145,7 +166,7 @@ export function MountainMap({
         padding: responsivePadding(),
         pitch: meta.pitch,
         bearing: meta.bearing,
-        maxZoom: 12.6,
+        maxZoom: meta.valleyMaxZoom,
       },
       style: {
         version: 8,
@@ -473,7 +494,7 @@ export function MountainMap({
         padding: responsivePadding(),
         pitch: meta.pitch,
         bearing: meta.bearing,
-        maxZoom: 12.6,
+        maxZoom: meta.valleyMaxZoom,
         duration: 0,
       });
       onSwitchingSettledRef.current();
@@ -507,7 +528,7 @@ export function MountainMap({
       padding: responsivePadding(),
       pitch: meta.pitch,
       bearing: meta.bearing,
-      maxZoom: 12.6,
+      maxZoom: meta.valleyMaxZoom,
       duration: 380,
       essential: true,
     });
@@ -522,34 +543,42 @@ export function MountainMap({
     hillshadeRafRef.current = requestAnimationFrame(() => {
       hillshadeRafRef.current = null;
       const polar = Math.max(12, Math.min(86, 90 - Math.max(-4, sunNow.altitudeDeg)));
-      // Smooth grazing sunrise exaggeration: 0.48 (< 15 deg) -> 0.26 (> 28 deg)
-      const middayT = Math.max(0, Math.min(1, (sunNow.altitudeDeg - 12) / 18));
-      const exag = 0.48 - middayT * 0.22;
+      // Dramatic grazing sunrise/sunset relief: 0.78 low sun -> 0.26 midday so sweep pops on video
+      const middayT = Math.max(0, Math.min(1, (sunNow.altitudeDeg - 10) / 20));
+      const exag = 0.78 - middayT * 0.52;
 
-      // Warm dawn gold (2-18 deg) -> crisp alpine white near noon
+      // Subtle satellite exposure sweep (darker cool dawn/dusk -> crisp bright noon)
+      const satBrightMax = Number((0.60 + daylightT * 0.26).toFixed(2));
+      const satContrast = Number((0.26 - middayT * 0.12).toFixed(2));
+
+      // Warm golden dawn highlight -> crisp alpine white near noon
       const goldToWhite = Math.max(0, Math.min(1, (sunNow.altitudeDeg - 14) / 16));
       const hr = Math.round(255 + (235 - 255) * goldToWhite);
-      const hg = Math.round(224 + (244 - 224) * goldToWhite);
-      const hb = Math.round(178 + (255 - 178) * goldToWhite);
-      const ha = (0.28 - goldToWhite * 0.12).toFixed(2);
+      const hg = Math.round(196 + (244 - 196) * goldToWhite);
+      const hb = Math.round(108 + (255 - 108) * goldToWhite);
+      const ha = (0.52 - goldToWhite * 0.28).toFixed(2);
       const highlightRgba = `rgba(${hr}, ${hg}, ${hb}, ${ha})`;
 
-      const lightHex = mixHex([255, 224, 178], [235, 244, 255], goldToWhite);
-      const bgHex = mixHex([9, 13, 20], [16, 24, 38], daylightT);
+      const lightHex = mixHex([255, 198, 118], [235, 244, 255], goldToWhite);
+      const bgHex = mixHex([6, 10, 18], [16, 25, 40], daylightT);
 
       try {
         map.setLight({
           anchor: 'map',
-          position: [1.35, sunNow.bearingDeg, polar],
+          position: [1.5, sunNow.bearingDeg, polar],
           color: lightHex,
-          intensity: 0.26 + daylightT * 0.34,
+          intensity: 0.28 + daylightT * 0.42,
         });
+        if (map.getLayer('satellite-base')) {
+          map.setPaintProperty('satellite-base', 'raster-brightness-max', satBrightMax);
+          map.setPaintProperty('satellite-base', 'raster-contrast', satContrast);
+        }
         if (map.getLayer('terrain-hillshade')) {
           map.setPaintProperty('terrain-hillshade', 'hillshade-illumination-anchor', 'map');
           map.setPaintProperty('terrain-hillshade', 'hillshade-illumination-direction', sunNow.bearingDeg);
           map.setPaintProperty('terrain-hillshade', 'hillshade-exaggeration', exag);
           map.setPaintProperty('terrain-hillshade', 'hillshade-highlight-color', highlightRgba);
-          map.setPaintProperty('terrain-hillshade', 'hillshade-shadow-color', 'rgba(8, 16, 32, 0.72)');
+          map.setPaintProperty('terrain-hillshade', 'hillshade-shadow-color', 'rgba(4, 10, 26, 0.86)');
         }
         if (map.getLayer('background')) {
           map.setPaintProperty('background', 'background-color', bgHex);
@@ -612,7 +641,7 @@ export function MountainMap({
         padding: responsivePadding(false),
         pitch: meta.pitch,
         bearing: meta.bearing,
-        maxZoom: 12.6,
+        maxZoom: meta.valleyMaxZoom,
         duration: 850,
         essential: true,
       });
@@ -621,7 +650,7 @@ export function MountainMap({
         padding: responsivePadding(true),
         pitch: 0,
         bearing: 0,
-        maxZoom: 11.1,
+        maxZoom: meta.maxZoom2d,
         duration: 700,
         essential: true,
       });
@@ -631,8 +660,8 @@ export function MountainMap({
         : ([(bounds[0][0] + bounds[1][0]) / 2, (bounds[0][1] + bounds[1][1]) / 2] as [number, number]);
       map.easeTo({
         center: target,
-        zoom: 12.2,
-        pitch: 50,
+        zoom: Math.min(12.2, meta.valleyMaxZoom),
+        pitch: Math.min(48, meta.pitch + 2),
         duration: 800,
         essential: true,
       });
@@ -658,12 +687,15 @@ export function MountainMap({
 
     bottleneckMarkerRef.current?.remove();
     bottleneckLabelMarkerRef.current?.remove();
+    permanentMarkerRef.current?.remove();
+    permanentMarkerRef.current = null;
     landmarkMarkersRef.current.forEach((m) => m.remove());
     landmarkMarkersRef.current = [];
 
     if (!payload || payload.corridorId !== meta.id) return;
 
     const isWarmDay = payload.weather.frostRisk === 'LOW';
+    const hangBottleneckBelow = meta.id === 'tangmarg-gulmarg' || meta.id === 'kufri-narkanda';
 
     if (bottleneckPoint) {
       const sunlitNow = isPointSunlitAtSlot(bottleneckPoint, slotIndex);
@@ -677,7 +709,7 @@ export function MountainMap({
 
       const el = document.createElement('button');
       el.type = 'button';
-      el.setAttribute('aria-label', `Inspect last icy bend at ${bottleneckPoint.km.toFixed(1)} kilometers`);
+      el.setAttribute('aria-label', `Inspect ${isWarmDay ? 'last shaded' : 'last icy'} bend at ${bottleneckPoint.km.toFixed(1)} kilometers`);
       el.className = `tl-bottleneck${stateClass}`;
       el.innerHTML =
         '<span class="tl-bottleneck-ring"></span><span class="tl-bottleneck-ring delay"></span><span class="tl-bottleneck-core"></span>';
@@ -687,51 +719,90 @@ export function MountainMap({
         .addTo(map);
 
       const labelEl = document.createElement('div');
-      labelEl.className = 'tl-pin';
+      labelEl.className = hangBottleneckBelow ? 'tl-pin tl-pin-below' : 'tl-pin';
       const clearText = bottleneckPoint.firstSun
         ? `clears ${formatHhmm12h(bottleneckPoint.firstSun)}`
         : 'shaded all day';
       const pinPrefix = isWarmDay ? 'Last shaded bend' : 'Last bend';
-      labelEl.innerHTML = `
-        <div class="tl-pin-label bottleneck${stateClass}">
-          ${pinPrefix} · <span class="tl-pin-num">${bottleneckPoint.km.toFixed(1)} km</span> · ${clearText}
-        </div>
-        <div class="tl-pin-stem bottleneck${stateClass}"></div>
-      `;
+      labelEl.innerHTML = hangBottleneckBelow
+        ? `
+          <div class="tl-pin-stem bottleneck${stateClass}"></div>
+          <div class="tl-pin-label bottleneck${stateClass}">
+            ${pinPrefix} · <span class="tl-pin-num">${bottleneckPoint.km.toFixed(1)} km</span> · ${clearText}
+          </div>
+        `
+        : `
+          <div class="tl-pin-label bottleneck${stateClass}">
+            ${pinPrefix} · <span class="tl-pin-num">${bottleneckPoint.km.toFixed(1)} km</span> · ${clearText}
+          </div>
+          <div class="tl-pin-stem bottleneck${stateClass}"></div>
+        `;
       labelEl.addEventListener('click', () => onSelectPointRef.current(bottleneckPoint.index));
       bottleneckLabelMarkerRef.current = new maplibregl.Marker({
         element: labelEl,
-        anchor: 'bottom',
-        offset: [0, -10],
+        anchor: hangBottleneckBelow ? 'top' : 'bottom',
+        offset: [0, hangBottleneckBelow ? 12 : -10],
       })
         .setLngLat([bottleneckPoint.lon, bottleneckPoint.lat])
         .addTo(map);
     }
 
+    // Distinct marker for permanently shaded ravine bend ("1 stays shaded")
+    if (
+      permanentShadePoint &&
+      !isWarmDay &&
+      (!bottleneckPoint || permanentShadePoint.index !== bottleneckPoint.index)
+    ) {
+      const pEl = document.createElement('button');
+      pEl.type = 'button';
+      pEl.className = 'tl-perm-pin';
+      pEl.setAttribute(
+        'aria-label',
+        `Shaded all day bend at ${permanentShadePoint.km.toFixed(1)} kilometers`,
+      );
+      pEl.innerHTML = '<span class="tl-perm-dot"></span>';
+      pEl.addEventListener('click', () => onSelectPointRef.current(permanentShadePoint.index));
+      permanentMarkerRef.current = new maplibregl.Marker({ element: pEl, anchor: 'center' })
+        .setLngLat([permanentShadePoint.lon, permanentShadePoint.lat])
+        .addTo(map);
+    }
+
+    // Match verified landmarks by lat/lon proximity so pins stay exact on both old & real-highway payloads
     for (const lm of meta.landmarks) {
       const closest = payload.points.reduce((best, p) =>
-        Math.abs(p.km - lm.km) < Math.abs(best.km - lm.km) ? p : best,
+        sqDistLatLon(p.lat, p.lon, lm.lat, lm.lon) < sqDistLatLon(best.lat, best.lon, lm.lat, lm.lon)
+          ? p
+          : best,
       );
-      if (bottleneckPoint && Math.abs(closest.km - bottleneckPoint.km) < 1.0) continue;
-
+      if (bottleneckPoint && Math.abs(closest.km - bottleneckPoint.km) < 0.9 && !hangBottleneckBelow) {
+        continue;
+      }
+      const isBelow = lm.preferredSide === 'below';
       const pin = document.createElement('div');
-      pin.className = 'tl-pin';
-      pin.innerHTML = `
-        <div class="tl-pin-label">
-          ${lm.label} <span class="tl-pin-num">${Math.round(closest.elevationM).toLocaleString()} m</span>
-        </div>
-        <div class="tl-pin-stem"></div>
-      `;
+      pin.className = isBelow ? 'tl-pin tl-pin-below' : 'tl-pin';
+      pin.innerHTML = isBelow
+        ? `
+          <div class="tl-pin-stem"></div>
+          <div class="tl-pin-label">
+            ${lm.label} <span class="tl-pin-num">${Math.round(closest.elevationM).toLocaleString()} m</span>
+          </div>
+        `
+        : `
+          <div class="tl-pin-label">
+            ${lm.label} <span class="tl-pin-num">${Math.round(closest.elevationM).toLocaleString()} m</span>
+          </div>
+          <div class="tl-pin-stem"></div>
+        `;
       const marker = new maplibregl.Marker({
         element: pin,
-        anchor: 'bottom',
-        offset: [0, -4],
+        anchor: isBelow ? 'top' : 'bottom',
+        offset: [0, isBelow ? 6 : -6],
       })
         .setLngLat([closest.lon, closest.lat])
         .addTo(map);
       landmarkMarkersRef.current.push(marker);
     }
-  }, [mapReady, payload, bottleneckPoint, meta, slotIndex, severeFreeze]);
+  }, [mapReady, payload, bottleneckPoint, permanentShadePoint, meta, slotIndex, severeFreeze]);
 
   // Active selected bend pin
   useEffect(() => {

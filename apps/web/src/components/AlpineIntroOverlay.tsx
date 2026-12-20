@@ -12,131 +12,79 @@ interface AlpineIntroOverlayProps {
 }
 
 const ROWS = [
-  { label: '30m Terrarium DEM Tiles', status: 'LOADED', color: '#38D4FF' },
-  { label: '72-Bearing Ridge Ray-March', status: 'EXACT', color: '#22E58B' },
-  { label: 'Open-Meteo Freeze Window', status: 'CALIBRATED', color: '#FFB020' },
-  { label: 'CloudFront Edge · 3 Corridors', status: 'VERIFIED', color: '#38D4FF' },
+  { label: '30m Terrarium DEM Tiles', doneStatus: 'READY', key: 'map' as const, color: '#38D4FF' },
+  { label: 'CloudFront & Corridor Payload', doneStatus: 'LOADED', key: 'data' as const, color: '#22E58B' },
+  { label: '3D Terrain & Road Geometry', doneStatus: 'MOUNTED', key: 'both' as const, color: '#FFB020' },
 ] as const;
 
 /**
- * Single-run monotonic boot intro (~5.6–6.3 s, hard exit 6.5 s).
- * Strictly uses a single []-dependency useEffect with refs + startedRef /
- * hasCompletedRef guards so parent re-renders (dataReady / mapReady / prefetch)
- * can NEVER reset the timeline or revert checklist rows back to WAITING.
+ * Fast, honest, once-per-session alpine boot intro (~1.6–2.4 s when ready, hard cap 3.5 s).
+ * Every checklist row reflects REAL `dataReady` / `mapReady` state — never fake timed "VERIFIED".
+ * Skip Intro / Esc dismisses immediately (200 ms fade).
  */
 export function AlpineIntroOverlay({ dataReady, mapReady, onDone }: AlpineIntroOverlayProps) {
-  const [showWordmark, setShowWordmark] = useState(false);
-  const [showChecklist, setShowChecklist] = useState(false);
-  const [step, setStep] = useState(0); // strictly monotonic: 0 -> 1 -> 2 -> 3 -> 4
-  const [progressPct, setProgressPct] = useState(0);
   const [exiting, setExiting] = useState(false);
-
-  const startedRef = useRef(false);
+  const [minElapsed, setMinElapsed] = useState(false);
   const hasCompletedRef = useRef(false);
   const exitingRef = useRef(false);
-  const dataReadyRef = useRef(dataReady);
-  const mapReadyRef = useRef(mapReady);
   const onDoneRef = useRef(onDone);
-  const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
-  const rafRef = useRef<number | null>(null);
-
-  dataReadyRef.current = dataReady;
-  mapReadyRef.current = mapReady;
+  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   onDoneRef.current = onDone;
 
-  const triggerExit = useRef(() => {
+  const dismissNow = useRef(() => {
     if (exitingRef.current || hasCompletedRef.current) return;
     exitingRef.current = true;
     setExiting(true);
-    const finishTimer = setTimeout(() => {
+    finishTimerRef.current = setTimeout(() => {
       if (hasCompletedRef.current) return;
       hasCompletedRef.current = true;
       onDoneRef.current();
-    }, 650);
-    timersRef.current.push(finishTimer);
+    }, 200);
   });
 
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-
-    const schedule = (fn: () => void, ms: number) => {
-      const id = setTimeout(fn, ms);
-      timersRef.current.push(id);
-    };
-
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
     if (reduced) {
-      setShowWordmark(true);
-      setShowChecklist(true);
-      setStep(4);
-      setProgressPct(100);
-      schedule(() => triggerExit.current(), 650);
-    } else {
-      // Beat 1 (0.0 - 1.0 s): SVG emblem animates immediately on mount
-      // Beat 2 (1.0 - 1.6 s): Wordmark + subtitle fade in and stay opaque until final exit
-      schedule(() => setShowWordmark(true), 950);
-      // Beat 3 (1.6 - 5.2 s): Checklist card enters & rows advance monotonically (never revert!)
-      schedule(() => setShowChecklist(true), 1450);
-      schedule(() => setStep((s) => Math.max(s, 1)), 1650);
-      schedule(() => setStep((s) => Math.max(s, 2)), 2550);
-      schedule(() => setStep((s) => Math.max(s, 3)), 3450);
-      schedule(() => setStep((s) => Math.max(s, 4)), 4350);
-
-      // Smooth progress bar driven independently (1.5s -> 5.4s)
-      const start = performance.now();
-      const tick = (now: number) => {
-        if (hasCompletedRef.current) return;
-        const ms = now - start;
-        const pct = Math.max(0, Math.min(100, ((ms - 1500) / 3800) * 100));
-        setProgressPct(pct);
-        if (ms < 5600 && !exitingRef.current) {
-          rafRef.current = requestAnimationFrame(tick);
-        }
-      };
-      rafRef.current = requestAnimationFrame(tick);
-
-      // Beat 4 (5.6 - 6.3 s): Exit once ready, hard ceiling 5.85s -> unmounted <= 6.5s unconditionally
-      schedule(() => {
-        if (dataReadyRef.current && mapReadyRef.current) {
-          triggerExit.current();
-        }
-      }, 5550);
-      schedule(() => {
-        setStep(4);
-        setProgressPct(100);
-        triggerExit.current();
-      }, 5850);
+      dismissNow.current();
+      return;
     }
+
+    const minTimer = setTimeout(() => setMinElapsed(true), 1400);
+    const hardCap = setTimeout(() => dismissNow.current(), 3500);
 
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
-        triggerExit.current();
+        dismissNow.current();
       }
     };
     window.addEventListener('keydown', onKey);
 
     return () => {
       window.removeEventListener('keydown', onKey);
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-      for (const id of timersRef.current) clearTimeout(id);
-      timersRef.current = [];
-      if (!hasCompletedRef.current) {
-        startedRef.current = false;
-      }
+      clearTimeout(minTimer);
+      clearTimeout(hardCap);
+      if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (minElapsed && dataReady && mapReady) {
+      dismissNow.current();
+    }
+  }, [minElapsed, dataReady, mapReady]);
+
+  const progressPct =
+    (mapReady ? 50 : 12) + (dataReady ? 50 : 8);
 
   return (
     <div
       data-testid="alpine-intro-overlay"
       role="presentation"
       aria-label="Loading ThawLine terrain engine"
-      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#05080F] transition-all duration-[650ms] ease-out ${
-        exiting ? 'pointer-events-none scale-[1.015] opacity-0' : 'scale-100 opacity-100'
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#05080F] transition-all duration-200 ease-out ${
+        exiting ? 'pointer-events-none scale-[1.01] opacity-0' : 'scale-100 opacity-100'
       }`}
     >
       {/* Slow-drifting glacier-blue + sunrise-amber atmosphere */}
@@ -203,9 +151,7 @@ export function AlpineIntroOverlay({ dataReady, mapReady, onDone }: AlpineIntroO
         {/* Beat 2 (1.0s - 1.6s): Editorial Wordmark stays opaque until final exit */}
         <div
           data-testid="intro-wordmark"
-          className={`mt-5 transition-all duration-500 ease-out ${
-            showWordmark ? 'translate-y-0 opacity-100' : 'translate-y-2.5 opacity-0'
-          }`}
+          className="mt-5 transition-all duration-300 ease-out"
         >
           <h1 className="font-display text-[40px] font-semibold leading-none tracking-tight text-white">
             ThawLine
@@ -218,28 +164,31 @@ export function AlpineIntroOverlay({ dataReady, mapReady, onDone }: AlpineIntroO
         {/* Beat 3 (1.6s - 5.2s): 4-Row Monotonic Calibration Checklist Card */}
         <div
           data-testid="intro-checklist"
-          className={`mt-7 w-[400px] max-w-[90vw] overflow-hidden rounded-xl border border-white/[0.09] bg-white/[0.03] px-5 pt-2 backdrop-blur-md transition-all duration-500 ${
-            showChecklist ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0'
-          }`}
+          className="mt-7 w-[400px] max-w-[90vw] overflow-hidden rounded-xl border border-white/[0.09] bg-white/[0.03] px-5 pt-2 backdrop-blur-md"
         >
           <ul className="divide-y divide-white/[0.06] text-left">
             {ROWS.map((row, idx) => {
-              const reached = step >= idx + 1;
+              const reached =
+                row.key === 'map'
+                  ? mapReady
+                  : row.key === 'data'
+                    ? dataReady
+                    : mapReady && dataReady;
               return (
                 <li
                   key={row.label}
                   data-testid={`intro-row-${idx}`}
-                  data-status={reached ? row.status : 'WAITING'}
-                  className={`flex items-center justify-between py-3 transition-opacity duration-500 ${
-                    reached ? 'opacity-100' : 'opacity-35'
+                  data-status={reached ? row.doneStatus : 'LOADING'}
+                  className={`flex items-center justify-between py-3 transition-opacity duration-200 ${
+                    reached ? 'opacity-100' : 'opacity-60'
                   }`}
                 >
                   <span className="text-[13px] font-medium text-slate-100">{row.label}</span>
                   <span
-                    className="tabular font-mono text-[12px] font-semibold tracking-wider transition-colors duration-300"
-                    style={{ color: reached ? row.color : '#64748B' }}
+                    className="tabular font-mono text-[12px] font-semibold tracking-wider transition-colors duration-200"
+                    style={{ color: reached ? row.color : '#94A3B8' }}
                   >
-                    {reached ? row.status : 'WAITING'}
+                    {reached ? row.doneStatus : 'LOADING'}
                   </span>
                 </li>
               );
@@ -249,7 +198,7 @@ export function AlpineIntroOverlay({ dataReady, mapReady, onDone }: AlpineIntroO
           {/* Bottom 2px hairline progress bar: Ice-Blue -> Emerald -> Solar-Gold */}
           <div className="-mx-5 mt-1 h-[2px] w-[calc(100%+2.5rem)] bg-white/[0.06]">
             <div
-              className="h-full transition-[width] duration-100 ease-linear"
+              className="h-full transition-[width] duration-300 ease-out"
               style={{
                 width: `${progressPct}%`,
                 background: 'linear-gradient(90deg, #38D4FF 0%, #22E58B 52%, #FFB020 100%)',
@@ -263,7 +212,7 @@ export function AlpineIntroOverlay({ dataReady, mapReady, onDone }: AlpineIntroO
       <button
         type="button"
         data-testid="intro-skip"
-        onClick={() => triggerExit.current()}
+        onClick={() => dismissNow.current()}
         className="alpine-pill fixed bottom-6 right-6 z-20 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.14] hover:text-white"
       >
         Skip Intro · Esc

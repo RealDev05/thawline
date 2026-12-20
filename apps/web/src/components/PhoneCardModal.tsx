@@ -104,7 +104,7 @@ export function PhoneCardModal({
 
             <div className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-sun/40 bg-sun/15 px-3 py-1 text-[12px] font-medium text-amber-100">
               <WifiOff className="h-3.5 w-3.5 text-sun" />
-              Offline cached · Works with no signal
+              Cached for offline reloads · PWA
             </div>
 
             <h2
@@ -132,7 +132,7 @@ export function PhoneCardModal({
                       : `Low freeze risk (${minTempC?.toFixed(1)}°C overnight)`}
                 </span>
               </div>
-              <div className="tabular mt-2 font-display text-[40px] font-semibold leading-none text-white">
+              <div className="tabular mt-2 whitespace-nowrap font-display text-[32px] font-semibold leading-none text-white sm:text-[40px]">
                 {isFreezeDay && leave12 ? `Leave ${leave12}` : 'Clear all day'}
               </div>
               {isFreezeDay && bottleneckPoint && optimization?.lastBendClears12 && (
@@ -160,7 +160,7 @@ export function PhoneCardModal({
                   <div className="text-[12px] text-slate-200">
                     {isFreezeDay && leave12 ? `Leave ${leave12}` : 'Leave 10:00 AM'}
                   </div>
-                  <div className="tabular mt-0.5 font-mono text-[15px] font-semibold text-sun">
+                  <div className="tabular mt-0.5 whitespace-nowrap font-mono text-[14px] font-semibold text-sun sm:text-[15px]">
                     {isFreezeDay
                       ? lateSim.clearableIcyCount === 0 && lateSim.permanentShadeIcyCount > 0
                         ? `${lateSim.permanentShadeIcyCount} stays shaded`

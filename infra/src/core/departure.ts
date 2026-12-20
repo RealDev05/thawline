@@ -1,5 +1,10 @@
 import { type PointHorizon } from './horizon.js';
-import { type SolarSchedule, computeSolarSchedule, formatMinutesAsIst } from './solar.js';
+import {
+  type SolarSchedule,
+  computeSolarSchedule,
+  formatMinutesAsIst,
+  shiftIsoDate,
+} from './solar.js';
 import { type LatLon, haversineMeters } from './tileMath.js';
 
 export interface OvernightWeather {
@@ -37,11 +42,13 @@ export async function fetchOvernightWeather(
   dateIso: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<OvernightWeather> {
+  // Overnight window preceding a morning drive on dateIso is (dateIso - 1) 20:00 -> dateIso 07:00 IST.
+  const prevDateIso = shiftIsoDate(dateIso, -1);
   const url =
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${center.lat.toFixed(4)}&longitude=${center.lon.toFixed(4)}` +
     `&hourly=temperature_2m,dew_point_2m,precipitation` +
-    `&timezone=Asia%2FKolkata&start_date=${dateIso}&end_date=${dateIso}`;
+    `&timezone=Asia%2FKolkata&start_date=${prevDateIso}&end_date=${dateIso}`;
 
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(8_000) });
   if (!res.ok) {
@@ -66,9 +73,12 @@ export async function fetchOvernightWeather(
   let maxPrecipMm = 0;
 
   for (let i = 0; i < times.length; i++) {
-    const hour = Number(times[i]?.slice(11, 13) ?? -1);
-    // Overnight window: 20:00..07:00 IST
-    if (hour >= 20 || hour <= 7) {
+    const rawTime = times[i] ?? '';
+    const day = rawTime.slice(0, 10);
+    const hour = Number(rawTime.slice(11, 13) || -1);
+    const inOvernightWindow =
+      (day === prevDateIso && hour >= 20) || (day === dateIso && hour >= 0 && hour <= 7);
+    if (inOvernightWindow) {
       const temp = temps[i];
       const dew = dewPoints[i];
       const precip = precips[i] ?? 0;
@@ -90,16 +100,20 @@ export async function fetchOvernightWeather(
   }
 
   const resolvedDewPoint = Number.isFinite(minDewPointC) ? minDewPointC : null;
+  const nearCondensation =
+    resolvedDewPoint !== null && minTempC - resolvedDewPoint <= 2.0;
   const freezeRiskActive =
-    minTempC <= 1.0 || (minTempC <= 2.5 && maxPrecipMm > 0.2);
+    minTempC <= 1.0 ||
+    (minTempC <= 2.5 && maxPrecipMm > 0.2) ||
+    (minTempC <= 2.0 && nearCondensation);
 
   return { minTempC, minDewPointC: resolvedDewPoint, maxPrecipMm, freezeRiskActive };
 }
 
-/** Deterministic safe departure minute for a bend at km clearing at clearMin. */
+/** Deterministic safe departure minute for a bend at km clearing at clearMin (ceil keeps arrival >= clearMin). */
 export function departureMinuteForBend(km: number, clearMin: number, speedKmh: number): number {
   const safeSpeed = Math.max(5, speedKmh);
-  return Math.round(clearMin - (km / safeSpeed) * 60);
+  return Math.ceil(clearMin - (km / safeSpeed) * 60);
 }
 
 export function recommendDeparture(

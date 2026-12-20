@@ -63,10 +63,14 @@ function isCorridorId(val: string | null): val is CorridorId {
   return val === 'manali-atal-tunnel' || val === 'kufri-narkanda' || val === 'tangmarg-gulmarg';
 }
 
+const VALID_SPEEDS = new Set([20, 25, 30, 35, 45]);
+const INTRO_SESSION_KEY = 'thawline_intro_seen_v2';
+
 export function ThawLineApp() {
   const [corridorId, setCorridorId] = useState<CorridorId>('manali-atal-tunnel');
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIstIso());
   const [speedKmh, setSpeedKmh] = useState<number>(35);
+  const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
 
   const [activeCorridor, setActiveCorridor] = useState<CorridorFetchResult | null>(null);
   const [fetchingDate, setFetchingDate] = useState<boolean>(false);
@@ -100,9 +104,16 @@ export function ThawLineApp() {
   const prevCorridorRef = useRef<CorridorId>('manali-atal-tunnel');
   const urlSpeedAppliedRef = useRef(false);
 
-  // Hydrate URL share params (?corridor=...&date=...&speed=...) once on mount
+  // Hydrate URL share params (?corridor=...&date=...&speed=...) + session intro flag once before first fetch
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    try {
+      if (window.sessionStorage.getItem(INTRO_SESSION_KEY) === '1') {
+        setShowIntro(false);
+      }
+    } catch {
+      // Ignore storage errors
+    }
     const params = new URLSearchParams(window.location.search);
     const c = params.get('corridor');
     const d = params.get('date');
@@ -111,11 +122,20 @@ export function ThawLineApp() {
       prevCorridorRef.current = c;
       setCorridorId(c);
     }
-    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) setSelectedDate(d);
-    if ([20, 25, 35, 45].includes(s)) {
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      setSelectedDate(d);
+    }
+    if (VALID_SPEEDS.has(s)) {
       urlSpeedAppliedRef.current = true;
       setSpeedKmh(s);
+    } else if (isCorridorId(c)) {
+      setSpeedKmh(CORRIDOR_META_MAP[c].defaultSpeedKmh);
     }
+    // Register lightweight offline Service Worker for real no-signal reloads
+    if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    setUrlHydrated(true);
   }, []);
 
   const stopLoops = useCallback(() => {
@@ -137,12 +157,19 @@ export function ThawLineApp() {
     setDrive(INITIAL_DRIVE);
   }, []);
 
-  const handleIntroDone = useCallback(() => setShowIntro(false), []);
+  const handleIntroDone = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(INTRO_SESSION_KEY, '1');
+    } catch {
+      // ignore
+    }
+    setShowIntro(false);
+  }, []);
   const handleSwitchingSettled = useCallback(() => setIsSwitchingCorridor(false), []);
 
-  // Only reset speed to corridor default when `corridorId` actually changes — NEVER on date changes!
+  // Only reset speed to corridor default when user switches tabs — NEVER on date change or initial URL share!
   const loadCorridor = useCallback(
-    async (id: CorridorId, dateIso: string, corridorChanged: boolean) => {
+    async (id: CorridorId, dateIso: string, corridorChanged: boolean, explicitSpeed: number) => {
       stopLoops();
       setIsPlaying(false);
       setDrive(INITIAL_DRIVE);
@@ -151,7 +178,7 @@ export function ThawLineApp() {
 
       const token = ++reqTokenRef.current;
       const defaultSpd = CORRIDOR_META_MAP[id].defaultSpeedKmh;
-      const targetSpd = corridorChanged && !urlSpeedAppliedRef.current ? defaultSpd : speedKmh;
+      const targetSpd = corridorChanged && !urlSpeedAppliedRef.current ? defaultSpd : explicitSpeed;
       if (corridorChanged && !urlSpeedAppliedRef.current) {
         setSpeedKmh(defaultSpd);
       }
@@ -188,21 +215,25 @@ export function ThawLineApp() {
         }
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [stopLoops],
   );
 
-  // Trigger corridor load & background prefetch
+  // Trigger corridor load & background prefetch strictly AFTER URL hydration settles
+  const firstHydratedLoadRef = useRef(true);
   useEffect(() => {
-    const corridorChanged = prevCorridorRef.current !== corridorId;
+    if (!urlHydrated) return;
+    const isInitialHydrated = firstHydratedLoadRef.current;
+    firstHydratedLoadRef.current = false;
+    const corridorChanged = isInitialHydrated || prevCorridorRef.current !== corridorId;
     prevCorridorRef.current = corridorId;
-    void loadCorridor(corridorId, selectedDate, corridorChanged);
+    void loadCorridor(corridorId, selectedDate, corridorChanged, speedKmh);
     for (const c of CORRIDOR_LIST) {
       if (c.id !== corridorId) {
         prefetchCorridor(c.id, selectedDate);
       }
     }
-  }, [corridorId, selectedDate, loadCorridor]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlHydrated, corridorId, selectedDate, loadCorridor]);
 
   // Synchronous corridor tab switch: cancel active drive/playback, clear banner/puck, raise curtain FIRST
   const handleSelectCorridor = useCallback(
@@ -261,6 +292,11 @@ export function ThawLineApp() {
     }
     return latest ?? payload.points[0] ?? null;
   }, [payload, optimization]);
+
+  const permanentShadePoint: CorridorPoint | null = useMemo(() => {
+    if (!payload) return null;
+    return payload.points.find((p) => p.firstSun === null) ?? null;
+  }, [payload]);
 
   const selectedPoint: CorridorPoint | null = useMemo(() => {
     if (!payload || selectedPointIndex === null) return null;
@@ -352,6 +388,7 @@ export function ThawLineApp() {
   }, [isPlaying]);
 
   // Isolated Test Drive simulator: never mutates user's pre-drive `currentMinutes`!
+  // Also nudge vehicle puck z-index cleanly below overlays.
   const launchDrive = useCallback(
     (departMin: number) => {
       if (!payload) return;
@@ -392,14 +429,17 @@ export function ThawLineApp() {
         const slot = getSlotIndexForMinutes(payload.timeSlots, clockMin);
         const nearPt = payload.points[Math.min(payload.points.length - 1, veh.pointIndex)];
         const isPermanent = nearPt?.firstSun === null;
-        const firstSunMin = nearPt?.firstSun ? parseTimeToMinutes(nearPt.firstSun) : Infinity;
-        const sunlitHere =
-          Boolean(nearPt) &&
-          !isPermanent &&
-          (clockMin >= firstSunMin || isPointSunlitAtSlot(nearPt!, slot));
+        // Strictly read sunlitMask at arrival slot (no `|| firstSun` bypass!)
+        const sunlitHere = Boolean(nearPt) && !isPermanent && isPointSunlitAtSlot(nearPt!, slot);
         const isIcyHere = Boolean(nearPt && nearPt.freezeRisk && !sunlitHere);
 
-        if (!firstIntercept && isIcyHere && nearPt) {
+        // Prefer clearable icy intercepts over permanent-shade bends so we never falsely
+        // report "0 clearable icy bends hit" when a later bend was actually icy.
+        if (
+          isIcyHere &&
+          nearPt &&
+          (!firstIntercept || (firstIntercept.clearsAt === null && nearPt.firstSun !== null))
+        ) {
           firstIntercept = {
             km: nearPt.km,
             arriveMin: Math.round(departMin + elapsedMin),
@@ -473,6 +513,16 @@ export function ThawLineApp() {
     }));
   }, [bottleneckPoint]);
 
+  const handleInspectPermanent = useCallback(() => {
+    if (!permanentShadePoint) return;
+    setSelectedPointIndex(permanentShadePoint.index);
+    setFlyTarget((prev) => ({
+      lat: permanentShadePoint.lat,
+      lon: permanentShadePoint.lon,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, [permanentShadePoint]);
+
   const handleFlyToPoint = useCallback((pt: CorridorPoint) => {
     setFlyTarget((prev) => ({ lat: pt.lat, lon: pt.lon, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
@@ -509,6 +559,7 @@ export function ThawLineApp() {
         currentMinutes={displayMinutes}
         dateIso={selectedDate}
         bottleneckPoint={bottleneckPoint}
+        permanentShadePoint={permanentShadePoint}
         selectedPointIndex={selectedPointIndex}
         onSelectPoint={(idx) => setSelectedPointIndex(idx)}
         cameraPreset={cameraPreset}
@@ -545,6 +596,7 @@ export function ThawLineApp() {
         onOpenPhoneCard={() => setPhoneCardOpen(true)}
         onOpenProof={() => setProofOpen(true)}
         onInspectBottleneck={handleInspectBottleneck}
+        onInspectPermanent={permanentShadePoint ? handleInspectPermanent : undefined}
         onReplayIntro={() => {
           setIntroKey((k) => k + 1);
           setShowIntro(true);
@@ -561,6 +613,7 @@ export function ThawLineApp() {
           horizon={horizon}
           horizonLoading={horizonLoading || isSwitchingCorridor}
           isBottleneck={isPipBottleneck}
+          isFreezeDay={payload?.weather.frostRisk === 'HIGH'}
           compact={Boolean(selectedPoint)}
         />
         <HairpinInspector
@@ -570,6 +623,7 @@ export function ThawLineApp() {
           isBottleneck={Boolean(
             selectedPoint && bottleneckPoint && selectedPoint.index === bottleneckPoint.index,
           )}
+          isFreezeDay={payload?.weather.frostRisk === 'HIGH'}
           horizon={horizon}
           onClose={() => setSelectedPointIndex(null)}
           onFlyHere={handleFlyToPoint}
@@ -585,6 +639,7 @@ export function ThawLineApp() {
           isBottleneck={Boolean(
             selectedPoint && bottleneckPoint && selectedPoint.index === bottleneckPoint.index,
           )}
+          isFreezeDay={payload?.weather.frostRisk === 'HIGH'}
           horizon={horizon}
           onClose={() => setSelectedPointIndex(null)}
           onFlyHere={handleFlyToPoint}
@@ -614,7 +669,7 @@ export function ThawLineApp() {
                     <span className="inline-flex items-center gap-2 font-medium text-amber-100">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-sun" />
                       <span>
-                        All clearable bends sunlit ·{' '}
+                        0 clearable icy bends hit on drive ·{' '}
                         {(optimization?.alwaysShadedCount ?? 1) === 1
                           ? '1 canyon bend stays shaded all day'
                           : `${optimization?.alwaysShadedCount ?? 1} canyon bends stay shaded all day`}
@@ -660,7 +715,7 @@ export function ThawLineApp() {
                     <CheckCircle2 className="h-4 w-4 text-sun" />
                     <span>
                       {(optimization?.alwaysShadedCount ?? 0) > 0
-                        ? `All clearable bends sunlit · ${
+                        ? `0 clearable icy bends hit on drive · ${
                             optimization?.alwaysShadedCount === 1
                               ? '1 canyon bend stays shaded all day'
                               : `${optimization?.alwaysShadedCount} canyon bends stay shaded all day`
@@ -698,7 +753,7 @@ export function ThawLineApp() {
           <span>{error}</span>
           <button
             type="button"
-            onClick={() => void loadCorridor(corridorId, selectedDate, false)}
+            onClick={() => void loadCorridor(corridorId, selectedDate, false, speedKmh)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-slate-950"
           >
             <RefreshCw className="h-3.5 w-3.5" />

@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, Sun } from 'lucide-react';
 import type { HorizonResult } from '@/lib/clientHorizon';
 import { sampleHorizonLinear } from '@/lib/clientHorizon';
 import { getSunPositionIst, isPointSunlitAtSlot } from '@/lib/solarClient';
-import { formatBearingCompass } from '@/lib/format';
+import { formatBearingCompass, formatHhmm12h } from '@/lib/format';
 import type { CorridorPoint } from '@/lib/schema';
 
 interface RidgeShadowCardProps {
@@ -16,6 +16,7 @@ interface RidgeShadowCardProps {
   horizon: HorizonResult | null;
   horizonLoading: boolean;
   isBottleneck: boolean;
+  isFreezeDay: boolean;
   compact?: boolean;
 }
 
@@ -36,6 +37,7 @@ export function RidgeShadowCard({
   horizon,
   horizonLoading,
   isBottleneck,
+  isFreezeDay,
   compact = false,
 }: RidgeShadowCardProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -49,17 +51,17 @@ export function RidgeShadowCard({
   };
 
   const sun = getSunPositionIst(dateIso, currentMinutes, point.lat, point.lon);
-  const rawRidgeAtSun = horizon ? sampleHorizonLinear(horizon.anglesDeg, sun.bearingDeg) : 0;
+  // Display the TRUE DEM horizon angle toward the current sun bearing (zero clamping/fabrication)
+  const ridgeAtSun = horizon ? sampleHorizonLinear(horizon.anglesDeg, sun.bearingDeg) : 0;
   const isSunAboveHorizon = sun.altitudeDeg > 0;
-  // Single source of truth: MUST match the exact road/pin sunlitMask boolean!
   const modelSunlit = isPointSunlitAtSlot(point, slotIndex);
   const isDirectSun = isSunAboveHorizon && modelSunlit;
-  // Keep displayed effective ridge angle consistent with the road model when shaded
-  const displayedRidgeAtSun =
-    horizon && !modelSunlit && isSunAboveHorizon
-      ? Math.max(rawRidgeAtSun, sun.altitudeDeg + 0.4)
-      : rawRidgeAtSun;
-  const ridgeAtSun = displayedRidgeAtSun;
+  // Detect legacy nearest-bin payloads where 10-min discrete bin differs slightly from linear angle
+  const legacyBinEdge =
+    Boolean(horizon) &&
+    isSunAboveHorizon &&
+    ((modelSunlit && sun.altitudeDeg <= ridgeAtSun) ||
+      (!modelSunlit && sun.altitudeDeg > ridgeAtSun));
 
   // Real 72-bearing mountain silhouette
   const ridgePts: string[] = [];
@@ -108,8 +110,12 @@ export function RidgeShadowCard({
             </span>
           </div>
           <div className="mt-0.5 truncate text-[12px] text-slate-300">
-            {isBottleneck ? 'Last icy bend' : `Bend #${point.index}`} ·{' '}
-            <span className="tabular font-mono">{point.km.toFixed(1)} km</span> ·{' '}
+            {isBottleneck
+              ? isFreezeDay
+                ? 'Last icy bend'
+                : 'Last shaded bend'
+              : `Bend #${point.index}`}{' '}
+            · <span className="tabular font-mono">{point.km.toFixed(1)} km</span> ·{' '}
             <span className="tabular font-mono">{Math.round(point.elevationM).toLocaleString()} m</span>
           </div>
         </div>
@@ -152,6 +158,31 @@ export function RidgeShadowCard({
               </defs>
 
               <rect x={0} y={0} width={SVG_W} height={baselineY} fill="url(#skyTint)" />
+
+              {/* Subtle elevation degree reference lines (20°, 40°) */}
+              {!compact &&
+                [20, 40].map((deg) => (
+                  <g key={deg}>
+                    <line
+                      x1={0}
+                      y1={elToY(deg)}
+                      x2={SVG_W}
+                      y2={elToY(deg)}
+                      stroke="rgba(255,255,255,0.08)"
+                      strokeWidth="1"
+                      strokeDasharray="2 4"
+                    />
+                    <text
+                      x={4}
+                      y={elToY(deg) - 2}
+                      fill="rgba(203,213,225,0.65)"
+                      fontSize="10"
+                      fontFamily="var(--font-jetbrains-mono)"
+                    >
+                      {deg}°
+                    </text>
+                  </g>
+                ))}
 
               {/* Dotted solar path arc */}
               {arcD && (
@@ -275,7 +306,7 @@ export function RidgeShadowCard({
               </div>
             </div>
             <div className="rounded-lg bg-white/[0.06] px-2.5 py-1.5">
-              <div className="text-[12px] text-slate-300">Ridge height</div>
+              <div className="text-[12px] text-slate-300">Ridge (at sun)</div>
               <div className="tabular font-mono text-[13px] font-semibold text-white">
                 {horizon && !horizonLoading ? `${ridgeAtSun.toFixed(1)}°` : '—'}
               </div>
@@ -304,12 +335,16 @@ export function RidgeShadowCard({
                   ? 'Before sunrise'
                   : isDirectSun
                     ? 'Direct sun on road'
-                    : `Blocked by ${compass} ridge`}
+                    : point.firstSun
+                      ? `Blocked (${compass}) · clears ${formatHhmm12h(point.firstSun)}`
+                      : `Blocked by ${compass} ridge`}
             </span>
           </div>
 
-          <p className="mt-2 text-center text-[12px] text-slate-400">
-            30 m DEM · excludes trees &amp; road cuttings
+          <p className="mt-2 text-center text-[11.5px] text-slate-300/90">
+            {legacyBinEdge
+              ? 'Near 5° horizon bin edge · 10 min slot'
+              : '30 m DEM · excludes trees & road cuttings'}
           </p>
         </div>
       )}

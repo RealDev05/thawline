@@ -6,6 +6,7 @@ import {
   fetchOvernightWeather,
   recommendDeparture,
   isValidIsoDate,
+  shiftIsoDate,
   todayIstIso,
 } from '../core/index.js';
 import {
@@ -28,6 +29,36 @@ const EXPOSED_HEADERS = [
   'x-thawline-corridor-points',
 ].join(', ');
 
+const MIN_DAYS_PAST = 85;
+const MAX_DAYS_FUTURE = 15;
+const CACHE_SCHEMA_VERSION = 2;
+
+function isDateWithinForecastRange(dateIso: string, todayIso: string): boolean {
+  const minDate = shiftIsoDate(todayIso, -MIN_DAYS_PAST);
+  const maxDate = shiftIsoDate(todayIso, MAX_DAYS_FUTURE);
+  return dateIso >= minDate && dateIso <= maxDate;
+}
+
+function isFreshV2Payload(raw: string): { valid: boolean; pointCount: number } {
+  try {
+    const parsed = JSON.parse(raw) as {
+      points?: unknown[];
+      horizonProfiles?: Record<string, unknown>;
+      schemaVersion?: number;
+      weather?: { dewPointMinC?: unknown };
+    };
+    const pointCount = Array.isArray(parsed.points) ? parsed.points.length : 0;
+    const hasProfiles =
+      Boolean(parsed.horizonProfiles) &&
+      typeof parsed.horizonProfiles === 'object' &&
+      Object.keys(parsed.horizonProfiles!).length > 0;
+    const hasV2Version = parsed.schemaVersion === CACHE_SCHEMA_VERSION;
+    return { valid: pointCount > 0 && hasProfiles && hasV2Version, pointCount };
+  } catch {
+    return { valid: false, pointCount: 0 };
+  }
+}
+
 function jsonResponse(
   statusCode: number,
   body: string,
@@ -36,7 +67,7 @@ function jsonResponse(
   return {
     statusCode,
     headers: {
-      'Content-Type': 'application/json',
+      'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Expose-Headers': EXPOSED_HEADERS,
       ...extraHeaders,
     },
@@ -68,20 +99,42 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     );
   }
 
+  const todayIso = todayIstIso();
+  if (!isDateWithinForecastRange(dateIso, todayIso)) {
+    return jsonResponse(
+      400,
+      JSON.stringify({
+        error: `Date out of forecast range; expected between ${shiftIsoDate(todayIso, -MIN_DAYS_PAST)} and ${shiftIsoDate(todayIso, MAX_DAYS_FUTURE)}`,
+      }),
+    );
+  }
+
   try {
-    // 1. Check DynamoDB cache
+    // 1. Check DynamoDB cache (automatically bypasses stale v1 items missing schemaVersion=2 / horizonProfiles)
     const cached = await ddb.send(
       new GetCommand({ TableName: TABLE, Key: { corridorId, date: dateIso } }),
     );
-    if (cached.Item?.payload) {
-      const payloadStr = cached.Item.payload as string;
-      const computeMs = Date.now() - startedAt;
-      let pointCount = 0;
-      try {
-        const parsed = JSON.parse(payloadStr) as { points?: unknown[] };
-        pointCount = Array.isArray(parsed.points) ? parsed.points.length : 0;
-      } catch {
-        pointCount = 0;
+    if (cached.Item?.payload && typeof cached.Item.payload === 'string') {
+      const check = isFreshV2Payload(cached.Item.payload);
+      if (check.valid) {
+        const computeMs = Date.now() - startedAt;
+        console.log(
+          JSON.stringify({
+            level: 'INFO',
+            service: 'date-query',
+            corridorId,
+            dateIso,
+            cache: 'HIT',
+            pointCount: check.pointCount,
+            durationMs: computeMs,
+          }),
+        );
+        return jsonResponse(200, cached.Item.payload, {
+          'X-ThawLine-Cache': 'HIT',
+          'X-ThawLine-Source': 'dynamodb-cache',
+          'X-ThawLine-Compute-Ms': String(computeMs),
+          'X-ThawLine-Corridor-Points': String(check.pointCount),
+        });
       }
       console.log(
         JSON.stringify({
@@ -89,17 +142,9 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
           service: 'date-query',
           corridorId,
           dateIso,
-          cache: 'HIT',
-          pointCount,
-          durationMs: computeMs,
+          cache: 'STALE_V1_REFRESH',
         }),
       );
-      return jsonResponse(200, payloadStr, {
-        'X-ThawLine-Cache': 'HIT',
-        'X-ThawLine-Source': 'dynamodb-cache',
-        'X-ThawLine-Compute-Ms': String(computeMs),
-        'X-ThawLine-Corridor-Points': String(pointCount),
-      });
     }
 
     // 2. Cache miss -> load static S3 horizon + Open-Meteo

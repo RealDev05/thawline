@@ -85,6 +85,7 @@ export function computePointMorningShadeHours(
 export interface EncounterSummary {
   icyCount: number;
   clearableIcyCount: number;
+  morningClearableIcyCount: number;
   permanentShadeIcyCount: number;
   shadedCount: number;
   firstIntercept: {
@@ -100,7 +101,8 @@ export interface EncounterSummary {
  * - HeroDirective Before/After comparison strip
  * - PhoneCardModal summary
  * - Test Drive simulator
- * Guarantee: departing at `recommendedDepartureMin` yields `clearableIcyCount === 0`!
+ * Strictly reads `sunlitMask` at each bend's arrival slot (no `|| firstSun` bypass),
+ * while separating morning-shaded bends from mid-day/afternoon re-shadowing.
  */
 export function simulateDepartureEncounter(
   payload: CorridorPayload,
@@ -110,6 +112,7 @@ export function simulateDepartureEncounter(
   const safeSpeed = Math.max(5, speedKmh);
   let icyCount = 0;
   let clearableIcyCount = 0;
+  let morningClearableIcyCount = 0;
   let permanentShadeIcyCount = 0;
   let shadedCount = 0;
   let firstIntercept: EncounterSummary['firstIntercept'] = null;
@@ -119,9 +122,8 @@ export function simulateDepartureEncounter(
     const isPermanent = pt.firstSun === null;
     const firstSunMin = pt.firstSun ? parseTimeToMinutes(pt.firstSun) : Infinity;
 
-    // A bend is shaded upon arrival if it never gets sun OR we arrive strictly before firstSunMin.
     const slot = getSlotIndexForMinutes(payload.timeSlots, arriveMin);
-    const sunlit = !isPermanent && (arriveMin >= firstSunMin || isPointSunlitAtSlot(pt, slot));
+    const sunlit = !isPermanent && isPointSunlitAtSlot(pt, slot);
 
     if (!sunlit) {
       shadedCount++;
@@ -131,8 +133,16 @@ export function simulateDepartureEncounter(
           permanentShadeIcyCount++;
         } else {
           clearableIcyCount++;
+          if (arriveMin < firstSunMin) {
+            morningClearableIcyCount++;
+          }
         }
-        if (!firstIntercept) {
+        // Prefer the first clearable icy bend over a permanently shaded bend so
+        // callers never claim "0 clearable icy bends" when a later clearable bend was icy.
+        if (
+          !firstIntercept ||
+          (firstIntercept.clearsAt === null && pt.firstSun !== null)
+        ) {
           firstIntercept = {
             km: pt.km,
             arriveMin: Math.round(arriveMin),
@@ -144,7 +154,14 @@ export function simulateDepartureEncounter(
     }
   }
 
-  return { icyCount, clearableIcyCount, permanentShadeIcyCount, shadedCount, firstIntercept };
+  return {
+    icyCount,
+    clearableIcyCount,
+    morningClearableIcyCount,
+    permanentShadeIcyCount,
+    shadedCount,
+    firstIntercept,
+  };
 }
 
 export interface SpeedOptimizationResult {
@@ -194,12 +211,12 @@ export function computeDepartureForSpeed(
     }
   }
 
-  // Guard loop: guarantee departing at recommendedDepartureMin leaves 0 clearable icy hits
-  // across ALL 3 corridors and ALL 4 speeds (handles float/rounding edge cases strictly).
+  // Guard loop: guarantee departing at recommendedDepartureMin clears every morning-shaded bend
+  // across all corridors and speeds without chasing afternoon sunset shade.
   if (maxDepartureMin !== null) {
     while (
-      maxDepartureMin < 12 * 60 &&
-      simulateDepartureEncounter(payload, maxDepartureMin, safeSpeed).clearableIcyCount > 0
+      maxDepartureMin < 13 * 60 &&
+      simulateDepartureEncounter(payload, maxDepartureMin, safeSpeed).morningClearableIcyCount > 0
     ) {
       maxDepartureMin += 1;
     }

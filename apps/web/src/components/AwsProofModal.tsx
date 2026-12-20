@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Cloud,
   Database,
@@ -52,12 +51,24 @@ const VITEST_PROOFS = [
     detail: 'Elevation sampling glides continuously across PNG tile edges with zero spikes.',
   },
   {
-    title: 'Safe-departure optimizer',
-    detail: 'Handles icy bends, permanent canyon shade, and warm non-freeze days cleanly.',
+    title: 'Safe-departure + overnight weather',
+    detail: 'Handles icy bends, permanent shade, warm days, and previous-evening weather window.',
   },
   {
     title: 'Bounded parallel fetching',
     detail: 'Concurrency pool keeps order intact, caps open requests, and surfaces errors.',
+  },
+  {
+    title: 'Web Mercator N/S y-sign check',
+    detail: 'Due-North (0°) wall casts exact 10° shadow while South (180°) stays 0°.',
+  },
+  {
+    title: 'Terrarium PNG RGBA decoder',
+    detail: 'Verifies 4-byte RGBA stride and -32,768 m elevation offset precision.',
+  },
+  {
+    title: 'Overnight window + linear horizon',
+    detail: 'Reads (date − 1) 20:00 → date 07:00 IST (never tonight) and interpolates 5° bins.',
   },
 ];
 
@@ -166,14 +177,11 @@ export function AwsProofModal({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
-                    <PipeNode icon={Layers} label="Open Data S3" sub="elevation-tiles-prod" />
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                    <PipeNode icon={Server} label="Step Functions" sub="Inline Map · 3 parallel" />
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <div className="grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-4">
+                    <PipeNode icon={Layers} label="Open Data S3" sub="elevation-tiles" />
+                    <PipeNode icon={Server} label="Step Functions" sub="3× parallel map" />
                     <PipeNode icon={Server} label="HorizonBuilder" sub="Lambda arm64" />
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                    <PipeNode icon={Cloud} label="Private S3" sub="Daily 4:00 AM IST" active={isCf} />
+                    <PipeNode icon={Cloud} label="Private S3" sub="4:00 AM IST" active={isCf} />
                   </div>
 
                   <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
@@ -225,7 +233,7 @@ export function AwsProofModal({
                         HTTP <span className="font-mono">{telemetry.status}</span> · Schema valid
                       </span>
                     </div>
-                    <div className="mt-2 break-all rounded-lg bg-black/35 px-3 py-2 font-mono text-[12px] text-slate-200">
+                    <div className="thin-scroll mt-2 overflow-x-auto whitespace-nowrap rounded-lg bg-black/35 px-3 py-2 font-mono text-[11.5px] text-slate-200">
                       GET {telemetry.url}
                     </div>
                     <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -234,14 +242,22 @@ export function AwsProofModal({
                       <Stat
                         label="Cache header"
                         value={
-                          telemetry.xCache ??
-                          telemetry.thawlineCache ??
-                          (telemetry.corsExposePresent ? 'None' : 'CORS hidden')
+                          telemetry.xCache
+                            ? /hit/i.test(telemetry.xCache)
+                              ? 'HIT · Edge'
+                              : /miss/i.test(telemetry.xCache)
+                                ? 'MISS · Edge'
+                                : telemetry.xCache
+                            : telemetry.thawlineCache
+                              ? `${telemetry.thawlineCache} · DDB`
+                              : telemetry.corsExposePresent
+                                ? 'None'
+                                : 'CORS hidden'
                         }
                       />
                       <Stat
                         label="Edge POP"
-                        value={telemetry.cfPop ?? (telemetry.corsExposePresent ? 'None' : 'CORS hidden')}
+                        value={telemetry.cfPop ?? (telemetry.corsExposePresent ? 'API GW' : 'CORS hidden')}
                       />
                     </div>
                   </div>
@@ -267,19 +283,19 @@ export function AwsProofModal({
 
                 <div className="rounded-xl border border-white/10 bg-[#081322]/90 p-3.5">
                   <div className="mb-2.5 text-[13px] font-medium text-slate-200">
-                    7 deterministic tests in{' '}
+                    10 deterministic tests in{' '}
                     <code className="font-mono text-[12px] text-ice">infra/src/core/core.test.ts</code>
                   </div>
-                  <ul className="space-y-2">
+                  <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {VITEST_PROOFS.map((p) => (
                       <li
                         key={p.title}
-                        className="flex items-start gap-2.5 rounded-lg bg-white/[0.04] px-3 py-2 text-[13px]"
+                        className="flex items-start gap-2.5 rounded-lg bg-white/[0.04] px-3 py-1.5 text-[12.5px]"
                       >
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-sun" />
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sun" />
                         <div>
-                          <div className="font-medium text-white">{p.title}</div>
-                          <div className="text-[12.5px] text-slate-300">{p.detail}</div>
+                          <div className="font-medium leading-tight text-white">{p.title}</div>
+                          <div className="text-[12px] leading-snug text-slate-300">{p.detail}</div>
                         </div>
                       </li>
                     ))}

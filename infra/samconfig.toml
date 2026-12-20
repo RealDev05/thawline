@@ -5,5 +5,5 @@ stack_name = "thawline-prod"
 region = "us-east-1"
 resolve_s3 = true
 capabilities = "CAPABILITY_IAM"
-parameter_overrides = "FrontendOrigin=\"*\""
+parameter_overrides = "AllowedOrigins=\"https://thawline.amplify.app,http://localhost:3000\""
 confirm_changeset = false

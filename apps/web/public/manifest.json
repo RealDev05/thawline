@@ -1,0 +1,10 @@
+{
+  "name": "ThawLine — Himalayan Solar-Shadow & Safe-Departure Map",
+  "short_name": "ThawLine",
+  "description": "See when Himalayan mountain ridges release morning shade so you can depart after icy bends clear.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090D14",
+  "theme_color": "#101D30",
+  "orientation": "portrait-primary"
+}

@@ -186,6 +186,32 @@ body {
   pointer-events: none;
 }
 
+.tl-pin.tl-pin-below {
+  transform: translateY(0);
+}
+
+/* Subtle pulsing marker for bends that stay shaded all day */
+.tl-perm-pin {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.tl-perm-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  background: #38d4ff;
+  border: 2px solid #0b121e;
+  box-shadow: 0 0 0 2px rgba(255, 176, 32, 0.85), 0 0 12px rgba(56, 212, 255, 0.9);
+}
+
 @media (min-width: 640px) {
   .tl-pin {
     display: flex;
@@ -403,11 +429,14 @@ body {
   cursor: ew-resize;
 }
 
-/* MapLibre compact attribution */
+/* MapLibre compact attribution kept strictly right of TimelineDock at 1366px */
 .maplibregl-ctrl-attrib {
-  background: rgba(11, 18, 30, 0.6) !important;
-  color: rgba(203, 213, 225, 0.8) !important;
-  font-size: 10px !important;
+  background: rgba(11, 18, 30, 0.65) !important;
+  color: rgba(203, 213, 225, 0.85) !important;
+  font-size: 9.5px !important;
+  line-height: 1.2 !important;
+  max-width: 210px !important;
+  text-align: right;
   backdrop-filter: blur(8px);
   border-radius: 8px 0 0 0 !important;
 }

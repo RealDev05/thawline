@@ -3,9 +3,10 @@ Transform: AWS::Serverless-2016-10-31
 Description: ThawLine - 3D Himalayan Winter Road Sun-Shadow & Safe-Departure Engine
 
 Parameters:
-  FrontendOrigin:
-    Type: String
-    Default: "*" # Lock to your CloudFront/Vercel domain in production
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: "https://thawline.amplify.app,http://localhost:3000"
+    Description: "Explicit CORS origins allowed on S3, API Gateway, and CloudFront (no wildcard *)"
 
 Globals:
   Function:
@@ -39,7 +40,7 @@ Resources:
         CorsRules:
           - AllowedHeaders: ["*"]
             AllowedMethods: [GET, HEAD]
-            AllowedOrigins: [!Ref FrontendOrigin]
+            AllowedOrigins: !Ref AllowedOrigins
             ExposedHeaders:
               - ETag
               - Content-Length
@@ -65,14 +66,32 @@ Resources:
         AttributeName: ttl
         Enabled: true
 
-  # 3. HorizonBuilderLambda (1024 MB / 60s for Float32Array stitching)
+  HorizonBuilderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${HorizonBuilderLambda}"
+      RetentionInDays: 14
+
+  DailyBakeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${DailyBakeLambda}"
+      RetentionInDays: 14
+
+  DateQueryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${DateQueryLambda}"
+      RetentionInDays: 14
+
+  # 3. HorizonBuilderLambda (1024 MB / 90s for Float32Array stitching + 8 km ray-march)
   HorizonBuilderLambda:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/horizon-builder/
       Handler: index.handler
       MemorySize: 1024
-      Timeout: 60
+      Timeout: 90
       Policies:
         - Statement:
             - Sid: WriteCorridorHorizonsOnly
@@ -80,11 +99,7 @@ Resources:
               Action:
                 - s3:PutObject
               Resource: !Sub "${ThawLineArtifactsBucket.Arn}/horizons/*"
-            - Sid: ReadPublicTerrariumDemTiles
-              Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: "arn:aws:s3:::elevation-tiles-prod/*"
+            # elevation-tiles-prod is public Open Data fetched via us-east-1 HTTPS (no IAM wildcard needed)
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -126,7 +141,8 @@ Resources:
                       BackoffRate: 2
                   Catch:
                     - ErrorEquals: ["States.ALL"]
-                      ResultPath: "$.error"
+                      # ResultPath: null avoids States.Runtime when input item is a string primitive
+                      ResultPath: null
                       Next: CorridorBuildFailed
                   End: true
                 CorridorBuildFailed:
@@ -206,15 +222,20 @@ Resources:
       Target:
         Arn: !GetAtt DailyBakeLambda.Arn
         RoleArn: !GetAtt DailyBakeSchedulerRole.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 3600
+          MaximumRetryAttempts: 3
 
   # 6. HTTP API Gateway + DateQueryLambda
   ThawLineHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: prod
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
       CorsConfiguration:
-        AllowOrigins:
-          - !Ref FrontendOrigin
+        AllowOrigins: !Ref AllowedOrigins
         AllowMethods:
           - GET
           - OPTIONS
@@ -287,8 +308,7 @@ Resources:
           AccessControlAllowMethods:
             Items: [GET, HEAD, OPTIONS]
           AccessControlAllowOrigins:
-            Items:
-              - !Ref FrontendOrigin
+            Items: !Ref AllowedOrigins
           AccessControlExposeHeaders:
             Items:
               - x-cache

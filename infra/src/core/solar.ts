@@ -1,5 +1,5 @@
 import * as SunCalc from 'suncalc';
-import { BEARING_COUNT, type PointHorizon } from './horizon.js';
+import { type PointHorizon } from './horizon.js';
 
 const RAD2DEG = 180 / Math.PI;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -40,10 +40,37 @@ export function istDate(dateIso: string, hh: number, mm: number): Date {
 }
 
 export function formatMinutesAsIst(minutesFromMidnight: number | null): string | null {
-  if (minutesFromMidnight === null) return null;
-  const h = Math.floor(minutesFromMidnight / 60);
-  const m = minutesFromMidnight % 60;
+  if (minutesFromMidnight === null || !Number.isFinite(minutesFromMidnight)) return null;
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(minutesFromMidnight)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Shift a valid YYYY-MM-DD ISO calendar date by deltaDays (UTC calendar math). */
+export function shiftIsoDate(dateIso: string, deltaDays: number): string {
+  if (!isValidIsoDate(dateIso)) throw new Error(`Invalid ISO date: ${dateIso}`);
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Linearly interpolate a 72-bearing (5 deg step) horizon profile at arbitrary compass bearing. */
+export function sampleHorizonLinearDeg(
+  horizonDeg: ArrayLike<number>,
+  bearingDeg: number,
+): number {
+  const len = horizonDeg.length;
+  if (len === 0) return 0;
+  const stepDeg = 360 / len;
+  const norm = ((bearingDeg % 360) + 360) % 360;
+  const f = norm / stepDeg;
+  const i0 = Math.floor(f) % len;
+  const i1 = (i0 + 1) % len;
+  const t = f - Math.floor(f);
+  const v0 = Number(horizonDeg[i0] ?? 0);
+  const v1 = Number(horizonDeg[i1] ?? 0);
+  return v0 * (1 - t) + v1 * t;
 }
 
 export interface SolarSchedule {
@@ -80,8 +107,7 @@ export function computeSolarSchedule(
     if (altDeg <= 0) continue;
 
     const bearingDeg = sunCalcAzimuthToCompassDeg(pos.azimuth);
-    const bin = Math.round(bearingDeg / 5) % BEARING_COUNT;
-    const horizonAngle = point.horizonDeg[bin] ?? 0;
+    const horizonAngle = sampleHorizonLinearDeg(point.horizonDeg, bearingDeg);
 
     if (altDeg > horizonAngle) {
       sunlitMask[i] = 1;

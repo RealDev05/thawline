@@ -110,7 +110,7 @@ export async function fetchCorridorDemGrid(
   }
 
   const zoom = opts.zoom ?? ZOOM;
-  const bufferMeters = opts.bufferMeters ?? 5000;
+  const bufferMeters = opts.bufferMeters ?? 8500;
   const concurrency = opts.concurrency ?? 8;
   const baseUrl = opts.baseUrl ?? TERRARIUM_BASE_URL;
   const fetchImpl = opts.fetchImpl ?? fetch;

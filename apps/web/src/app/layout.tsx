@@ -28,6 +28,14 @@ export const metadata: Metadata = {
   title: 'ThawLine — See when Himalayan mountain roads get sun',
   description:
     'Know when steep mountain ridges release morning shade on Himalayan highways so you can leave after icy bends clear. Built on AWS Open Data 3D terrain.',
+  manifest: '/manifest.json',
+  openGraph: {
+    title: 'ThawLine — Himalayan Solar-Shadow & Safe-Departure Map',
+    description:
+      'Deterministic 3D topographic solar-shadow engine powered by AWS Open Data Terrarium DEM, Step Functions, CloudFront, and DynamoDB.',
+    type: 'website',
+    url: 'https://thawline.amplify.app/',
+  },
 };
 
 export const viewport: Viewport = {

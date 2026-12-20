@@ -4,8 +4,8 @@ import { type DemGrid, sampleWorldPixelBilinear } from './demGrid.js';
 import { type LatLon, latLonToWorldPixel, metersPerPixel } from './tileMath.js';
 
 export const BEARING_COUNT = 72; // every 5°: 0° = North, 90° = East
-export const DEFAULT_STEPS = 150;
-export const DEFAULT_STEP_METERS = 32; // ~4.8 km at 150 steps
+export const DEFAULT_STEPS = 200;
+export const DEFAULT_STEP_METERS = 40; // 8.0 km reach for high Himalayan ridges
 
 export interface HorizonOptions {
   steps?: number;

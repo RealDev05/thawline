@@ -41,7 +41,7 @@ export const handler = async () => {
           Bucket: BUCKET,
           Key: publicKey,
           Body: body,
-          ContentType: 'application/json',
+          ContentType: 'application/json; charset=utf-8',
           CacheControl: 'public, max-age=3600, s-maxage=86400',
         }),
       );

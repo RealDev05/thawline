@@ -16,6 +16,7 @@ export const CorridorPointSchema = z.object({
 });
 
 export const CorridorPayloadSchema = z.object({
+  schemaVersion: z.number().int().optional(),
   corridorId: z.string().min(1),
   name: z.string().min(1),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

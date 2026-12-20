@@ -105,14 +105,23 @@ async function probe(
     }
 
     const hasProfiles = Boolean(json.horizonProfiles && Object.keys(json.horizonProfiles).length > 0);
+    const hasDewPoint = typeof (json.weather as { dewPointMinC?: unknown } | undefined)?.dewPointMinC === 'number';
     const expose = res.headers.get('access-control-expose-headers');
     const detail = [
       `pts=${json.points.length}`,
       `frost=${json.weather?.frostRisk ?? '?'}`,
       `leave=${json.recommendation?.leaveAt ?? 'CLEAR'}`,
       hasProfiles ? 'horizons=YES' : 'horizons=NO(v1)',
+      hasDewPoint ? 'dew=YES' : 'dew=NO(v1)',
       expose ? 'expose=OK' : 'expose=MISSING',
     ].join(' ');
+
+    const isFresh = hasProfiles && hasDewPoint && Boolean(expose);
+    const verdict: CheckRow['verdict'] = !isFresh
+      ? 'FAIL'
+      : buf.byteLength < 85 * 1024
+        ? 'PASS'
+        : 'WARN';
 
     return {
       source,
@@ -123,7 +132,7 @@ async function probe(
       kb,
       cache,
       pop,
-      verdict: buf.byteLength < 85 * 1024 ? 'PASS' : 'WARN',
+      verdict,
       detail,
     };
   } catch (e) {
@@ -154,6 +163,30 @@ async function main() {
     rows.push(await probe('CF-2', `${CF_BASE}/public/${id}/${TODAY_IST}.json`, id, TODAY_IST));
     // API Gateway custom date
     rows.push(await probe('API', `${API_BASE}/corridor/${id}?date=${CUSTOM_DATE}`, id, CUSTOM_DATE));
+  }
+
+  // Verify invalid inputs return clean 400 validation (never 502/500)
+  const badProbes: Array<[string, string, number]> = [
+    ['BAD-ID', `${API_BASE}/corridor/invalid-corridor?date=${CUSTOM_DATE}`, 400],
+    ['BAD-FMT', `${API_BASE}/corridor/manali-atal-tunnel?date=not-a-date`, 400],
+    ['BAD-CAL', `${API_BASE}/corridor/manali-atal-tunnel?date=2026-02-31`, 400],
+    ['BAD-RNG', `${API_BASE}/corridor/manali-atal-tunnel?date=1999-01-01`, 400],
+  ];
+  for (const [label, url, expected] of badProbes) {
+    const t0 = performance.now();
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    rows.push({
+      source: label,
+      corridor: 'validation',
+      date: '—',
+      status: res.status,
+      ms: `${Math.round(performance.now() - t0)}ms`,
+      kb: '—',
+      cache: '—',
+      pop: '—',
+      verdict: res.status === expected ? 'PASS' : 'FAIL',
+      detail: `expected=${expected}`,
+    });
   }
 
   console.table(rows);

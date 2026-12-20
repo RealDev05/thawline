@@ -1,7 +1,7 @@
 'use client';
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { Compass, Snowflake, Sun, X } from 'lucide-react';
+import { Cloud, Compass, Snowflake, Sun, X } from 'lucide-react';
 import type { CorridorPayload, CorridorPoint } from '@/lib/schema';
 import type { HorizonResult } from '@/lib/clientHorizon';
 import { computePointMorningShadeHours, isPointSunlitAtMinutes } from '@/lib/solarClient';
@@ -12,6 +12,7 @@ interface HairpinInspectorProps {
   payload: CorridorPayload | null;
   currentMinutes: number;
   isBottleneck: boolean;
+  isFreezeDay: boolean;
   horizon: HorizonResult | null;
   onClose: () => void;
   onFlyHere: (point: CorridorPoint) => void;
@@ -22,6 +23,7 @@ export function HairpinInspector({
   payload,
   currentMinutes,
   isBottleneck,
+  isFreezeDay,
   horizon,
   onClose,
   onFlyHere,
@@ -41,7 +43,13 @@ export function HairpinInspector({
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-[12px] font-medium text-ice">
-                {isBottleneck ? 'Last icy bend' : `Road bend #${point.index}`}
+                {isBottleneck
+                  ? isFreezeDay
+                    ? 'Last icy bend'
+                    : 'Last shaded bend'
+                  : point.neverClears
+                    ? 'Shaded all day'
+                    : `Road bend #${point.index}`}
               </div>
               <h2 className="tabular font-display text-[19px] font-semibold leading-tight text-white">
                 {point.km.toFixed(1)} km · {Math.round(point.elevationM).toLocaleString()} m
@@ -71,8 +79,10 @@ export function HairpinInspector({
               >
                 {sunlitNow ? (
                   <Sun className="h-3.5 w-3.5 shrink-0 text-sun" />
-                ) : (
+                ) : point.freezeRisk ? (
                   <Snowflake className="h-3.5 w-3.5 shrink-0 text-ice" />
+                ) : (
+                  <Cloud className="h-3.5 w-3.5 shrink-0 text-slate-300" />
                 )}
                 <span>
                   {sunlitNow
@@ -105,7 +115,9 @@ export function HairpinInspector({
               </div>
             </div>
             <div className="rounded-lg bg-white/[0.06] px-2.5 py-1">
-              <div className="text-[12px] text-slate-300">Ridge angle</div>
+              <div className="text-[12px] text-slate-300">
+                {typeof point.maxRidgeDeg === 'number' ? 'Max ridge (360°)' : 'East ridge peak'}
+              </div>
               <div className="tabular font-mono text-[13px] font-semibold text-white">
                 {typeof point.maxRidgeDeg === 'number'
                   ? `${point.maxRidgeDeg.toFixed(1)}°`
@@ -119,7 +131,9 @@ export function HairpinInspector({
           <div className="mt-2">
             <div className="mb-1 flex items-center justify-between text-[12px] text-slate-300">
               <span>Sunlight through day</span>
-              <span className="tabular font-mono">6:30–4:30</span>
+              <span className="tabular font-mono">
+                {`${formatHhmm12h(payload.timeSlots[0] ?? '06:00').replace(/^0/, '')}–${formatHhmm12h(payload.timeSlots[payload.timeSlots.length - 1] ?? '16:30').replace(/^0/, '')}`}
+              </span>
             </div>
             <div className="flex h-2.5 w-full overflow-hidden rounded-md border border-white/15">
               {point.sunlitMask.split('').map((bit, i) => (

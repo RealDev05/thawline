@@ -16,9 +16,10 @@ export const handler = async (corridorId: string) => {
     throw new Error(`Unknown corridorId: ${corridorId}`);
   }
   const cfg = CORRIDORS[corridorId]!;
-  const points = densifyWaypoints(cfg.waypoints, 12);
+  // Use real simplified OpenStreetMap highway geometry when present (~74-100 curved road points)
+  const points = cfg.roadPoints ?? densifyWaypoints(cfg.waypoints, 12);
 
-  // Pull Terrarium tiles directly from us-east-1 S3 (data locality = $0 transfer)
+  // Pull Terrarium tiles directly from us-east-1 S3 public Open Data HTTPS endpoint (same region)
   const grid = await fetchCorridorDemGrid(points, {
     baseUrl: 'https://elevation-tiles-prod.s3.us-east-1.amazonaws.com/terrarium',
     concurrency: 8,

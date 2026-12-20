@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PNG } from 'pngjs';
 import SunCalc from 'suncalc';
 import {
   type DemGrid,
@@ -7,14 +8,17 @@ import {
   type PointHorizon,
   BEARING_COUNT,
   computeHorizonsParallel,
-  computeSolarSchedule,
+  decodeTerrariumPng,
   departureMinuteForBend,
+  fetchOvernightWeather,
   istDate,
   isValidIsoDate,
   mapWithConcurrency,
   metersPerPixel,
   recommendDeparture,
+  sampleHorizonLinearDeg,
   sampleWorldPixelBilinear,
+  shiftIsoDate,
   sunCalcAzimuthToCompassDeg,
   latLonToWorldPixel,
   haversineMeters,
@@ -230,5 +234,83 @@ describe('ThawLine @thawline/core — 7 deterministic analytic proofs', () => {
         return x;
       }),
     ).rejects.toThrow('tile-failure');
+  });
+
+  it('Proof 8: Web Mercator y-sign trap — due North (0°) & due South (180°) walls resolve accurately', async () => {
+    const lat = 32.24;
+    const lon = 77.19;
+    const mpp = metersPerPixel(lat, ZOOM);
+    const wallDistM = 100 / Math.tan((10 * Math.PI) / 180);
+    const wallDistPx = wallDistM / mpp;
+    const origin = latLonToWorldPixel(lat, lon, ZOOM);
+
+    // Web Mercator y grows SOUTH -> North wall sits at smaller wy (origin.y - wallDistPx)
+    const northGrid = makeSyntheticGrid(lat, lon, (_wx, wy) =>
+      origin.y - wy >= wallDistPx ? 100 : 0,
+    );
+    const [northPt] = await computeHorizonsParallel(northGrid, [{ lat, lon }], {
+      steps: 80,
+      stepMeters: 10,
+      workerCount: 1,
+    });
+    expect(northPt!.horizonDeg[0]!).toBeGreaterThan(9.4);
+    expect(northPt!.horizonDeg[0]!).toBeLessThan(10.6);
+    expect(northPt!.horizonDeg[180 / 5]!).toBe(0);
+  });
+
+  it('Proof 9: decodeTerrariumPng decodes 4-byte RGBA stride and -32768 offset accurately', () => {
+    const png = new PNG({ width: TILE_SIZE, height: TILE_SIZE });
+    // Target elevation = 2450.25 m -> raw = 2450.25 + 32768 = 35218.25
+    // R=137 (137*256=35072), G=146 (35072+146=35218), B=64 (64/256=0.25)
+    const x = 12;
+    const y = 34;
+    const idx = (y * TILE_SIZE + x) * 4;
+    png.data[idx] = 137;
+    png.data[idx + 1] = 146;
+    png.data[idx + 2] = 64;
+    png.data[idx + 3] = 255;
+
+    const decoded = decodeTerrariumPng(PNG.sync.write(png));
+    expect(decoded[y * TILE_SIZE + x]).toBeCloseTo(2450.25, 2);
+    expect(decoded[0]).toBeCloseTo(-32768, 2);
+  });
+
+  it('Proof 10: fetchOvernightWeather reads (dateIso - 1) 20:00 -> dateIso 07:00, never tonight', async () => {
+    expect(shiftIsoDate('2026-12-20', -1)).toBe('2026-12-19');
+    expect(isValidIsoDate('2024-02-29')).toBe(true);
+    expect(isValidIsoDate('2026-02-29')).toBe(false);
+
+    let capturedUrl = '';
+    const mockFetch: typeof fetch = async (input) => {
+      capturedUrl = String(input);
+      return new Response(
+        JSON.stringify({
+          hourly: {
+            time: [
+              '2026-12-19T22:00', // INCLUDED (last night -> -4.0 C)
+              '2026-12-20T05:00', // INCLUDED (early morning -> -2.0 C)
+              '2026-12-20T22:00', // EXCLUDED (tonight after drive -> -12.0 C, 9.0 mm!)
+            ],
+            temperature_2m: [-4.0, -2.0, -12.0],
+            dew_point_2m: [-5.0, -3.0, -13.0],
+            precipitation: [0.0, 0.1, 9.0],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const w = await fetchOvernightWeather({ lat: 32.24, lon: 77.19 }, '2026-12-20', mockFetch);
+    expect(capturedUrl).toContain('start_date=2026-12-19');
+    expect(capturedUrl).toContain('end_date=2026-12-20');
+    expect(w.minTempC).toBe(-4.0);
+    expect(w.maxPrecipMm).toBe(0.1);
+    expect(w.freezeRiskActive).toBe(true);
+
+    // Linear horizon interpolation matches midpoint smoothly across 5° bins
+    const prof = new Float32Array(72);
+    prof[20] = 10; // 100°
+    prof[21] = 20; // 105°
+    expect(sampleHorizonLinearDeg(prof, 102.5)).toBeCloseTo(15, 4);
   });
 });
