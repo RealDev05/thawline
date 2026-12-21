@@ -68,7 +68,8 @@ const INTRO_SESSION_KEY = 'thawline_intro_seen_v2';
 
 export function ThawLineApp() {
   const [corridorId, setCorridorId] = useState<CorridorId>('manali-atal-tunnel');
-  const [selectedDate, setSelectedDate] = useState<string>(() => todayIstIso());
+  // Initialize empty so static export HTML never bakes a build-date string that mismatches client hydration (#418)
+  const [selectedDate, setSelectedDate] = useState<string>('');
   const [speedKmh, setSpeedKmh] = useState<number>(35);
   const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
 
@@ -124,6 +125,8 @@ export function ThawLineApp() {
     }
     if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
       setSelectedDate(d);
+    } else {
+      setSelectedDate(todayIstIso());
     }
     if (VALID_SPEEDS.has(s)) {
       urlSpeedAppliedRef.current = true;
@@ -221,7 +224,7 @@ export function ThawLineApp() {
   // Trigger corridor load & background prefetch strictly AFTER URL hydration settles
   const firstHydratedLoadRef = useRef(true);
   useEffect(() => {
-    if (!urlHydrated) return;
+    if (!urlHydrated || !selectedDate) return;
     const isInitialHydrated = firstHydratedLoadRef.current;
     firstHydratedLoadRef.current = false;
     const corridorChanged = isInitialHydrated || prevCorridorRef.current !== corridorId;
@@ -347,6 +350,7 @@ export function ThawLineApp() {
   );
 
   const sunriseMin = useMemo(() => {
+    if (!selectedDate) return 7 * 60 + 18;
     const lat = payload?.points[0]?.lat ?? meta.fallbackBounds[0][1];
     const lon = payload?.points[0]?.lon ?? meta.fallbackBounds[0][0];
     return getSunriseIstMinutes(selectedDate, lat, lon);

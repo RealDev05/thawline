@@ -138,10 +138,10 @@ export function MountainMap({
 
   const severeFreeze = (payload?.weather.overnightMinTempC ?? 0) <= -3.0;
 
-  // Dynamic sunrise lighting angles
+  // Dynamic sunrise lighting angles (safe fallback before client date hydrates)
   const washLat = payload?.points[0]?.lat ?? meta.fallbackBounds[0][1];
   const washLon = payload?.points[0]?.lon ?? meta.fallbackBounds[0][0];
-  const sunNow = getSunPositionIst(dateIso, currentMinutes, washLat, washLon);
+  const sunNow = getSunPositionIst(dateIso || '2026-12-21', currentMinutes, washLat, washLon);
   const daylightT = Math.max(0, Math.min(1, (sunNow.altitudeDeg + 4) / 28));
   const twilightAlpha = Math.max(0, (1 - daylightT * 1.45) * 0.28);
   const goldenAlpha = Math.max(
@@ -185,6 +185,14 @@ export function MountainMap({
             maxzoom: 14,
             encoding: 'terrarium',
           },
+          // Separate DEM source for hillshade eliminates MapLibre shared-source warning (HTTP-cached)
+          terrariumHillshade: {
+            type: 'raster-dem',
+            tiles: [TERRARIUM_DEM_TILES],
+            tileSize: 256,
+            maxzoom: 14,
+            encoding: 'terrarium',
+          },
           route: {
             type: 'geojson',
             data: { type: 'FeatureCollection', features: [] },
@@ -221,7 +229,7 @@ export function MountainMap({
           {
             id: 'terrain-hillshade',
             type: 'hillshade',
-            source: 'terrarium',
+            source: 'terrariumHillshade',
             paint: {
               'hillshade-illumination-anchor': 'map',
               'hillshade-illumination-direction': 125,

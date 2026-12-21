@@ -90,8 +90,8 @@ export function HeroDirective({
     };
   }, [settingsOpen]);
 
-  const todayIso = todayIstIso();
-  const isToday = selectedDate === todayIso;
+  const todayIso = selectedDate ? todayIstIso() : '';
+  const isToday = Boolean(selectedDate && selectedDate === todayIso);
   const isSolstice = selectedDate === DEFAULT_SOLSTICE_DATE;
 
   const isFreezeDay = payload?.weather.frostRisk === 'HIGH';
@@ -371,7 +371,8 @@ export function HeroDirective({
       {/* Compact Settings Footer Row (opens right on desktop >= 1024px — zero dock overlap!) */}
       <div className="relative flex items-center justify-between gap-2" ref={popoverRef}>
         <span className="tabular text-[12px] text-slate-300">
-          {formatShortDate(selectedDate)} · <span className="font-mono">{speedKmh} km/h</span>
+          {selectedDate ? formatShortDate(selectedDate) : 'Today'} ·{' '}
+          <span className="font-mono">{speedKmh} km/h</span>
         </span>
 
         <button
